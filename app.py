@@ -1,69 +1,98 @@
 import streamlit as st
-import yfinance as yf
 import pandas as pd
+import yfinance as yf
 
-st.set_page_config(page_title="My Stock Scanner", layout="centered")
+st.set_page_config(page_title="NSE Stock Scanner", layout="wide")
+st.title("NSE Stock Scanner")
 
-st.title("📈 Live NSE Stock Scanner")
-st.write("EMA + RSI + Volume par aadharit live signal check karein.")
+DEFAULT_50 = [
+    "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "INFY",
+    "HINDUNILVR", "ITC", "SBIN", "BHARTIARTL", "KOTAKBANK",
+    "LT", "AXISBANK", "ASIANPAINT", "MARUTI", "SUNPHARMA",
+    "TITAN", "BAJFINANCE", "ULTRACEMCO", "NESTLEIND", "WIPRO",
+    "HCLTECH", "NTPC", "POWERGRID", "M&M", "TATAMOTORS",
+    "ADANIENT", "ADANIPORTS", "JSWSTEEL", "TATASTEEL", "COALINDIA",
+    "BAJAJFINSV", "GRASIM", "TECHM", "HINDALCO", "ONGC",
+    "CIPLA", "DRREDDY", "EICHERMOT", "DIVISLAB", "APOLLOHOSP",
+    "HEROMOTOCO", "BRITANNIA", "INDUSINDBK", "BPCL", "TATACONSUM",
+    "SBILIFE", "HDFCLIFE", "BAJAJ-AUTO", "SHRIRAMFIN", "TRENT",
+]
 
-default_stocks = "RELIANCE, TCS, HDFCBANK, INFY, ICICIBANK, SBIN, TATAMOTORS, ADANIENT, BAJFINANCE"
-user_input = st.text_area("Stocks ke naam likhein (Comma lagakar):", default_stocks)
+raw_text = st.text_area(
+    "शेयर के नाम लिखें (comma या नई लाइन से अलग करें)",
+    value=", ".join(DEFAULT_50),
+    height=180,
+)
 
-def analyze_stock(symbol):
-    ticker = symbol.strip().upper() + ".NS"
-    df = yf.download(ticker, period="1mo", interval="1d", progress=False)
-    
-    if df.empty or len(df) < 21:
-        return None
+symbols = [
+    s.strip().upper().replace(".NS", "")
+    for s in raw_text.replace("\n", ",").split(",")
+    if s.strip()
+]
+symbols = list(dict.fromkeys(symbols))
 
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+st.caption(f"बॉक्स में कुल शेयर: {len(symbols)}")
+if len(symbols) < 50:
+    st.warning("कम से कम 50 शेयर लिखें।")
 
-    df['EMA_9'] = df['Close'].ewm(span=9, adjust=False).mean()
-    df['EMA_21'] = df['Close'].ewm(span=21, adjust=False).mean()
+def calc_rsi(close: pd.Series, period: int = 14) -> float:
+    delta = close.diff()
+    gain = delta.clip(lower=0).rolling(period).mean()
+    loss = (-delta.clip(upper=0)).rolling(period).mean()
+    rs = gain / loss.replace(0, pd.NA)
+    rsi = 100 - (100 / (1 + rs))
+    val = rsi.iloc[-1]
+    return round(float(val), 2) if pd.notna(val) else None
 
-    delta = df['Close'].diff()
-    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-    rs = gain / loss
-    df['RSI'] = 100 - (100 / (1 + rs))
+if st.button("Scan Market Now", use_container_width=True):
+    tickers = [f"{s}.NS" for s in symbols]
+    with st.spinner(f"{len(symbols)} शेयर स्कैन हो रहे हैं..."):
+        data = yf.download(
+            tickers,
+            period="3mo",
+            interval="1d",
+            group_by="ticker",
+            threads=True,
+            progress=False,
+        )
 
-    df['Avg_Vol'] = df['Volume'].rolling(window=10).mean()
+    rows = []
+    for sym, tkr in zip(symbols, tickers):
+        try:
+            df = data[tkr] if isinstance(data.columns, pd.MultiIndex) else data
+            df = df.dropna(subset=["Close"])
+            if len(df) < 20:
+                continue
 
-    latest = df.iloc[-1]
-    price = round(float(latest['Close']), 2)
-    ema9 = float(latest['EMA_9'])
-    ema21 = float(latest['EMA_21'])
-    rsi = round(float(latest['RSI']), 2)
-    vol_spike = bool(latest['Volume'] > (1.2 * latest['Avg_Vol']))
+            price = round(float(df["Close"].iloc[-1]), 2)
+            rsi = calc_rsi(df["Close"])
+            avg_vol = float(df["Volume"].iloc[-21:-1].mean())
+            high_vol = "Yes" if float(df["Volume"].iloc[-1]) > 1.5 * avg_vol else "No"
 
-    signal = "⏳ WAIT"
-    if ema9 > ema21 and 55 <= rsi <= 70 and vol_spike:
-        signal = "🟢 STRONG BUY"
-    elif ema9 < ema21 and 30 <= rsi <= 45 and vol_spike:
-        signal = "🔴 STRONG SELL"
+            if rsi is not None and rsi <= 35:
+                signal = "BUY WATCH"
+            elif rsi is not None and rsi >= 70:
+                signal = "OVERBOUGHT"
+            else:
+                signal = "WAIT"
 
-    return {
-        "Stock": symbol.strip().upper(),
-        "Price (₹)": price,
-        "RSI": rsi,
-        "High Vol": "Yes" if vol_spike else "No",
-        "Signal": signal
-    }
+            rows.append({
+                "Stock": sym,
+                "Price (₹)": price,
+                "RSI": rsi,
+                "High Vol": high_vol,
+                "Signal": signal,
+            })
+        except Exception:
+            rows.append({
+                "Stock": sym,
+                "Price (₹)": None,
+                "RSI": None,
+                "High Vol": "-",
+                "Signal": "ERROR",
+            })
 
-if st.button("🔍 Scan Market Now", use_container_width=True):
-    stock_list = [s for s in user_input.split(",") if s.strip()]
-    results = []
-    
-    with st.spinner("Live data scan ho raha hai..."):
-        for s in stock_list:
-            data = analyze_stock(s)
-            if data:
-                results.append(data)
-                
-    if results:
-        st.success("Scan Complete!")
-        st.dataframe(pd.DataFrame(results), use_container_width=True, hide_index=True)
-    else:
-        st.error("Data nahi mil paya. Stock ka naam check karein.")
+    st.success(f"Scan Complete! ({len(rows)} शेयर)")
+    res_df = pd.DataFrame(rows)
+    res_df.index = range(1, len(res_df) + 1)
+    st.dataframe(res_df, use_container_width=True, height=900)
