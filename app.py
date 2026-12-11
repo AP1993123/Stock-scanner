@@ -1,184 +1,248 @@
 import streamlit as st
 import yfinance as yf
 import pandas as pd
+import time
 
-st.set_page_config(page_title="Pro Trading Terminal v6.1", layout="centered")
+st.set_page_config(page_title="Pro Options & Stock Terminal v6.0", layout="centered")
 
-st.title("📊 Pro Trading Terminal (v6.1)")
-st.write("🟢 = Upar Jayega (BUY/CALL)  |  🔴 = Niche Jayega (SELL/PUT)")
+st.title("⚡ Pro Stock & Options Terminal (v6.0)")
 
-# 3 Main Tabs
-tab1, tab2, tab3 = st.tabs(["📈 Stocks (1D to 1Yr)", "⚡ Options (Call/Put)", "🔮 Futures Buy/Sell"])
+col_ref1, col_ref2 = st.columns([2, 1])
+with col_ref1:
+    auto_refresh = st.toggle("🔄 Live Auto-Refresh (Har 30 Sec)", value=False)
+with col_ref2:
+    tf_choice = st.selectbox("⏱️ Timeframe:", ["15 Minutes (Intraday)", "1 Hour (Short Term)", "1 Day (Swing)"])
 
-# ==========================================
-# TAB 1: STOCKS (INTRADAY, SWING, LONG TERM)
-# ==========================================
-with tab1:
-    st.subheader("📈 Stocks Buy/Sell Planner")
-    
-    timeframe_choice = st.selectbox(
-        "⏳ Samay Chunein:",
-        [
-            "Intraday (Aaj Kharid Kar Aaj Bechna - 1 Day)",
-            "Short Term / Swing (3 se 7 Din)",
-            "Medium Term (1 se 6 Mahine)",
-            "Long Term Investment (1 Saal ya Zyada)"
-        ]
-    )
-    
-    default_stocks = "BEL, RELIANCE, TCS, HDFCBANK, INFY, ICICIBANK, SBIN, HAL, TATASTEEL, ADANIENT, BAJFINANCE, NTPC, LT, MARUTI, SUNPHARMA"
-    stock_input = st.text_area("Stocks ke naam likhein (Comma lagakar):", default_stocks, height=80)
-    
-    if st.button("🔍 Scan Stocks Now", use_container_width=True):
-        symbols = list(dict.fromkeys([s.strip().upper() for s in stock_input.split(",") if s.strip()]))
-        tickers = [s + ".NS" for s in symbols]
-        
-        if "Intraday" in timeframe_choice:
-            period_val, mult_tgt, mult_sl = "1mo", 1.2, 0.8
-        elif "Short Term" in timeframe_choice:
-            period_val, mult_tgt, mult_sl = "3mo", 2.5, 1.2
-        elif "Medium Term" in timeframe_choice:
-            period_val, mult_tgt, mult_sl = "1y", 6.0, 2.5
-        else:
-            period_val, mult_tgt, mult_sl = "2y", 12.0, 4.0
+st.subheader("🇮🇳 Live Index Options (NIFTY / BANKNIFTY / SENSEX)")
 
-        with st.spinner("Live signals nikal rahe hain..."):
-            raw = yf.download(tickers, period=period_val, interval="1d", group_by="ticker", progress=False)
-            stock_plans = []
-            
-            for sym in symbols:
-                t = sym + ".NS"
-                try:
-                    df = raw.copy() if len(tickers) == 1 else raw[t].copy()
-                    df = df.dropna(subset=['Close'])
-                    if len(df) < 20:
-                        continue
-                        
-                    df['EMA_9'] = df['Close'].ewm(span=9, adjust=False).mean()
-                    df['EMA_21'] = df['Close'].ewm(span=21, adjust=False).mean()
-                    
-                    high_low = df['High'] - df['Low']
-                    high_close = (df['High'] - df['Close'].shift()).abs()
-                    low_close = (df['Low'] - df['Close'].shift()).abs()
-                    tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
-                    atr = float(tr.rolling(window=14).mean().iloc[-1])
-                    
-                    price = round(float(df['Close'].iloc[-1]), 1)
-                    ema9 = float(df['EMA_9'].iloc[-1])
-                    ema21 = float(df['EMA_21'].iloc[-1])
-                    
-                    if pd.isna(atr):
-                        atr = price * 0.02
-
-                    if ema9 >= ema21:
-                        signal_icon = "🟢 BUY"
-                        tgt1 = round(price + (atr * mult_tgt * 0.6), 1)
-                        tgt2 = round(price + (atr * mult_tgt), 1)
-                        sl = round(price - (atr * mult_sl), 1)
-                    else:
-                        signal_icon = "🔴 SELL"
-                        tgt1 = round(price - (atr * mult_tgt * 0.6), 1)
-                        tgt2 = round(price - (atr * mult_tgt), 1)
-                        sl = round(price + (atr * mult_sl), 1)
-
-                    stock_plans.append({
-                        "Stock": sym,
-                        "Signal": signal_icon,
-                        "Price": f"₹{price}",
-                        "Target": f"₹{tgt1} - ₹{tgt2}",
-                        "StopLoss": f"₹{sl}"
-                    })
-                except Exception:
-                    pass
-                    
-            if stock_plans:
-                df_out = pd.DataFrame(stock_plans)
-                green_cnt = len(df_out[df_out["Signal"] == "🟢 BUY"])
-                red_cnt = len(df_out[df_out["Signal"] == "🔴 SELL"])
-                
-                st.success(f"🟢 GREEN (BUY): {green_cnt}  |  🔴 RED (SELL): {red_cnt}")
-                st.table(df_out)
-
-# ==========================================
-# TAB 2: OPTIONS TRADING (NIFTY / BANKNIFTY / SENSEX)
-# ==========================================
-with tab2:
-    st.subheader("⚡ Options Trading (Call / Put)")
-    
-    index_choice = st.selectbox("Index Chunein:", ["NIFTY 50", "BANK NIFTY", "SENSEX"])
-    index_map = {
+def analyze_index_options(timeframe):
+    indices = {
         "NIFTY 50": ("^NSEI", 50),
         "BANK NIFTY": ("^NSEBANK", 100),
         "SENSEX": ("^BSESN", 100)
     }
-    
-    idx_ticker, step = index_map[index_choice]
-    
-    if st.button("📡 Check Option Signal Now", use_container_width=True):
-        with st.spinner(f"{index_choice} check ho raha hai..."):
-            idx_df = yf.download(idx_ticker, period="1mo", interval="1d", progress=False)
-            if isinstance(idx_df.columns, pd.MultiIndex):
-                idx_df.columns = idx_df.columns.get_level_values(0)
-            idx_df = idx_df.dropna(subset=['Close'])
-            
-            spot = round(float(idx_df['Close'].iloc[-1]), 2)
-            ema9 = float(idx_df['Close'].ewm(span=9, adjust=False).mean().iloc[-1])
-            ema21 = float(idx_df['Close'].ewm(span=21, adjust=False).mean().iloc[-1])
-            atm_strike = round(spot / step) * step
-            
-            st.metric(f"{index_choice} Current Price", f"{spot}")
-            
-            if ema9 >= ema21:
-                st.success(f"## 🟢 GREEN SIGNAL: CALL (CE) KHARIDEIN")
-                st.write(f"**Option Name:** **{index_choice} {atm_strike} CALL (CE)**")
-                st.write(f"**Index Target:** {round(spot + (step*3), 0)} | **Stop-Loss:** {round(spot - (step*2), 0)}")
+    p_val, i_val = ("5d", "15m") if "15 Minutes" in timeframe else (("1mo", "60m") if "1 Hour" in timeframe else ("3mo", "1d"))
+    idx_results = []
+
+    for name, (ticker, step) in indices.items():
+        try:
+            df = yf.download(ticker, period=p_val, interval=i_val, progress=False)
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            df = df.dropna(subset=['Close'])
+            if len(df) < 21:
+                continue
+
+            df['EMA_9'] = df['Close'].ewm(span=9, adjust=False).mean()
+            df['EMA_21'] = df['Close'].ewm(span=21, adjust=False).mean()
+
+            high_low = df['High'] - df['Low']
+            high_close = (df['High'] - df['Close'].shift()).abs()
+            low_close = (df['Low'] - df['Close'].shift()).abs()
+            tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+            atr = float(tr.rolling(window=14).mean().iloc[-1])
+
+            curr = round(float(df['Close'].iloc[-1]), 2)
+            ema9 = float(df['EMA_9'].iloc[-1])
+            ema21 = float(df['EMA_21'].iloc[-1])
+            atm_strike = int(round(curr / step) * step)
+
+            if ema9 > ema21:
+                opt_type = f"🟢 BUY {atm_strike} CE (CALL)"
+                t1 = round(curr + (0.8 * atr), 1)
+                t2 = round(curr + (1.5 * atr), 1)
+                t3 = round(curr + (2.2 * atr), 1)
+                sl = round(curr - (1.0 * atr), 1)
             else:
-                st.error(f"## 🔴 RED SIGNAL: PUT (PE) KHARIDEIN")
-                st.write(f"**Option Name:** **{index_choice} {atm_strike} PUT (PE)**")
-                st.write(f"**Index Target:** {round(spot - (step*3), 0)} | **Stop-Loss:** {round(spot + (step*2), 0)}")
+                opt_type = f"🔴 BUY {atm_strike} PE (PUT)"
+                t1 = round(curr - (0.8 * atr), 1)
+                t2 = round(curr - (1.5 * atr), 1)
+                t3 = round(curr - (2.2 * atr), 1)
+                sl = round(curr + (1.0 * atr), 1)
 
-    st.divider()
-    st.subheader("🧮 Option Target Calculator")
-    opt_price = st.number_input("Broker app mein Option ka Buy Price likhein (Jaise 78):", min_value=1.0, value=78.0, step=1.0)
-    
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Buy", f"₹{opt_price}")
-    c2.metric("🟢 Target 1", f"₹{round(opt_price * 1.15, 1)}")
-    c3.metric("🟢 Target 2", f"₹{round(opt_price * 1.35, 1)}")
-    c4.metric("🔴 StopLoss", f"₹{round(opt_price * 0.80, 1)}")
+            idx_results.append({
+                "Index": name,
+                "Spot": curr,
+                "Option Signal": opt_type,
+                "T1": t1,
+                "T2": t2,
+                "T3": t3,
+                "StopLoss": sl
+            })
+        except Exception:
+            pass
+    return pd.DataFrame(idx_results)
 
-# ==========================================
-# TAB 3: FUTURES BUY / SELL
-# ==========================================
-with tab3:
-    st.subheader("🔮 Futures Buy / Sell Scanner")
-    fut_choice = st.selectbox("Future Chunein:", ["NIFTY FUT", "BANKNIFTY FUT", "RELIANCE FUT", "BEL FUT", "HDFCBANK FUT", "SBIN FUT", "TATASTEEL FUT"])
-    
-    fut_map = {
-        "NIFTY FUT": "^NSEI",
-        "BANKNIFTY FUT": "^NSEBANK",
-        "RELIANCE FUT": "RELIANCE.NS",
-        "BEL FUT": "BEL.NS",
-        "HDFCBANK FUT": "HDFCBANK.NS",
-        "SBIN FUT": "SBIN.NS",
-        "TATASTEEL FUT": "TATASTEEL.NS"
-    }
-    
-    if st.button("📈 Check Future Signal", use_container_width=True):
-        f_tick = fut_map[fut_choice]
-        fdf = yf.download(f_tick, period="2mo", interval="1d", progress=False)
-        if isinstance(fdf.columns, pd.MultiIndex):
-            fdf.columns = fdf.columns.get_level_values(0)
-        fdf = fdf.dropna(subset=['Close'])
-        
-        f_price = round(float(fdf['Close'].iloc[-1]), 1)
-        f_ema9 = float(fdf['Close'].ewm(span=9, adjust=False).mean().iloc[-1])
-        f_ema21 = float(fdf['Close'].ewm(span=21, adjust=False).mean().iloc[-1])
-        
-        if f_ema9 >= f_ema21:
-            st.success(f"## 🟢 GREEN: {fut_choice} BUY (LONG)")
-            st.write(f"**Buy Price:** ₹{f_price} | **🟢 Target:** ₹{round(f_price * 1.025, 1)} | **🔴 Stop-Loss:** ₹{round(f_price * 0.988, 1)}")
-        else:
-            st.error(f"## 🔴 RED: {fut_choice} SELL (SHORT)")
-            st.write(f"**Sell Price:** ₹{f_price} | **🟢 Target:** ₹{round(f_price * 0.975, 1)} | **🔴 Stop-Loss:** ₹{round(f_price * 1.012, 1)}")
+idx_df = analyze_index_options(tf_choice)
+if not idx_df.empty:
+    st.table(idx_df)
 
+st.divider()
+
+st.subheader("📋 Apne 40-50 Shares Likhein (Small / Mid / Large Cap)")
+
+default_mix_stocks = (
+    "RELIANCE, TCS, HDFCBANK, INFY, ICICIBANK, SBIN, BHARTIARTL, LT, BAJFINANCE, HCLTECH, "
+    "SUZLON, ZOMATO, IRCTC, IREDA, RVNL, MAZDOCK, HAL, BEL, TRENT, TATAELXSI, "
+    "KPITTECH, PERSISTENT, POLYCAB, DIXON, CDSL, BSE, ANGELONE, MCX, JIOFIN, ADANIPOWER, "
+    "TATASTEEL, VEDL, HINDALCO, PFC, RECLTD, NHPC, SJVN, BHEL, SAIL, GAIL, "
+    "M&M, MARUTI, TMPV, BAJAJ-AUTO, SUNPHARMA, CIPLA, DIVISLAB, TITAN, DMART, ITC"
+)
+
+col_btn1, col_btn2 = st.columns(2)
+if "stock_box_text" not in st.session_state:
+    st.session_state.stock_box_text = default_mix_stocks
+
+with col_btn1:
+    if st.button("🗑️ Box Khali Karein (Clear)", use_container_width=True):
+        st.session_state.stock_box_text = ""
+        st.rerun()
+with col_btn2:
+    if st.button("🔄 Default 50 Shares Bharein", use_container_width=True):
+        st.session_state.stock_box_text = default_mix_stocks
+        st.rerun()
+
+user_input = st.text_area(
+    "Koi bhi NSE Share likhein (Comma lagakar - 40 se 50+ shares):",
+    value=st.session_state.stock_box_text,
+    height=120
+)
+st.session_state.stock_box_text = user_input
+
+only_strong = st.checkbox("🎯 Sirf Strong Signals (BUY / CALL / PUT) hi dikhayein", value=False)
+
+if "scan_data" not in st.session_state:
+    st.session_state.scan_data = None
+if "raw_history" not in st.session_state:
+    st.session_state.raw_history = {}
+
+def scan_stocks_and_options(symbols_list, timeframe):
+    clean_symbols = list(dict.fromkeys([s.strip().upper() for s in symbols_list if s.strip()]))
+    tickers = [s + ".NS" for s in clean_symbols]
+
+    p_val, i_val = ("5d", "15m") if "15 Minutes" in timeframe else (("1mo", "60m") if "1 Hour" in timeframe else ("4mo", "1d"))
+    raw_data = yf.download(tickers, period=p_val, interval=i_val, group_by="ticker", progress=False)
+
+    results = []
+    history_dict = {}
+
+    if "15 Minutes" in timeframe:
+        hold_time = "Aaj Intraday (3:15 PM tak)"
+    elif "1 Hour" in timeframe:
+        hold_time = "2 se 5 Din (Short Swing)"
+    else:
+        hold_time = "1 se 3 Hafte (Positional)"
+
+    for sym in clean_symbols:
+        ticker = sym + ".NS"
+        try:
+            df = raw_data.copy() if len(tickers) == 1 else raw_data[ticker].copy()
+            df = df.dropna(subset=['Close'])
+            if df.empty or len(df) < 26:
+                continue
+
+            df['EMA_9'] = df['Close'].ewm(span=9, adjust=False).mean()
+            df['EMA_21'] = df['Close'].ewm(span=21, adjust=False).mean()
+
+            delta = df['Close'].diff()
+            gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+            loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+            rs = gain / loss
+            df['RSI'] = 100 - (100 / (1 + rs))
+
+            ema12 = df['Close'].ewm(span=12, adjust=False).mean()
+            ema26 = df['Close'].ewm(span=26, adjust=False).mean()
+            df['MACD'] = ema12 - ema26
+            df['MACD_Sig'] = df['MACD'].ewm(span=9, adjust=False).mean()
+
+            high_low = df['High'] - df['Low']
+            high_close = (df['High'] - df['Close'].shift()).abs()
+            low_close = (df['Low'] - df['Close'].shift()).abs()
+            tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+            atr = float(tr.rolling(window=14).mean().iloc[-1])
+
+            price = round(float(df['Close'].iloc[-1]), 2)
+            ema9 = float(df['EMA_9'].iloc[-1])
+            ema21 = float(df['EMA_21'].iloc[-1])
+            rsi = round(float(df['RSI'].iloc[-1]), 1)
+            macd = float(df['MACD'].iloc[-1])
+            macd_sig = float(df['MACD_Sig'].iloc[-1])
+
+            if pd.isna(atr) or atr == 0:
+                atr = price * 0.015
+
+            step = 50 if price > 2000 else (20 if price > 1000 else (10 if price > 500 else 5))
+            atm_strike = int(round(price / step) * step)
+
+            if ema9 > ema21 and macd > macd_sig:
+                sig = "🟢 STRONG BUY"
+                opt_rec = f"BUY {atm_strike} CE (CALL)"
+                t1 = round(price + (1.0 * atr), 2)
+                t2 = round(price + (2.0 * atr), 2)
+                t3 = round(price + (3.0 * atr), 2)
+                sl = round(price - (1.2 * atr), 2)
+            elif ema9 > ema21:
+                sig = "🟢 BUY"
+                opt_rec = f"BUY {atm_strike} CE (CALL)"
+                t1 = round(price + (0.8 * atr), 2)
+                t2 = round(price + (1.6 * atr), 2)
+                t3 = round(price + (2.5 * atr), 2)
+                sl = round(price - (1.2 * atr), 2)
+            elif ema9 < ema21 and macd < macd_sig:
+                sig = "🔴 STRONG SELL"
+                opt_rec = f"BUY {atm_strike} PE (PUT)"
+                t1 = round(price - (1.0 * atr), 2)
+                t2 = round(price - (2.0 * atr), 2)
+                t3 = round(price - (3.0 * atr), 2)
+                sl = round(price + (1.2 * atr), 2)
+            else:
+                sig = "🔴 SELL / WEAK"
+                opt_rec = f"BUY {atm_strike} PE (PUT)"
+                t1 = round(price - (0.8 * atr), 2)
+                t2 = round(price - (1.6 * atr), 2)
+                t3 = round(price - (2.5 * atr), 2)
+                sl = round(price + (1.2 * atr), 2)
+
+            results.append({
+                "Stock": sym,
+                "Signal": sig,
+                "Price": f"₹{price}",
+                "Option Trade": opt_rec,
+                "T1": f"₹{t1}",
+                "T2": f"₹{t2}",
+                "T3": f"₹{t3}",
+                "StopLoss": f"₹{sl}",
+                "Hold Time": hold_time,
+                "RSI": rsi
+            })
+            history_dict[sym] = df[['Close', 'EMA_9', 'EMA_21']].tail(45)
+        except Exception:
+            pass
+
+    return pd.DataFrame(results), history_dict
+
+if st.button("🚀 Scan All Shares & Options Now", use_container_width=True) or auto_refresh:
+    stock_list = [s for s in user_input.split(",") if s.strip()]
+    with st.spinner("Live Candles, Call/Put Strikes aur 3 Targets scan ho rahe hain..."):
+        df_res, hist = scan_stocks_and_options(stock_list, tf_choice)
+        st.session_state.scan_data = df_res
+        st.session_state.raw_history = hist
+
+if st.session_state.scan_data is not None and not st.session_state.scan_data.empty:
+    df_res = st.session_state.scan_data.copy()
+    if only_strong:
+        df_res = df_res[df_res["Signal"].str.contains("STRONG")]
+
+    if not df_res.empty:
+        st.success(f"Scan Complete! Total {len(df_res)} Shares Ready")
+
+        st.subheader("📊 Share Chunein (3 Targets, Holding Time & Graph)")
+        sel_stock = st.selectbox("Dropdown se share select karein:", df_res["Stock"].tolist())
+
+        if sel_stock and sel_stock in st.session_state.raw_history:
+            r = df_res[df_res["Stock"] == sel_stock].iloc[0]
+
+            st.info(f"**{r['Stock']}** | **Signal:** {r['Signal']} | **Option:** `{r['Option Trade']}` | **⏳ Kitna Samay Rakhein:** {r['Hold Time']}")
+
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Spot Price", r["Price"])
